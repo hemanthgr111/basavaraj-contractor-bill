@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n/context';
 import type { SiteMeasurement, ContractorProfile, MaterialRow } from '../types';
@@ -35,34 +35,55 @@ const newMeasurement = (): SiteMeasurement => ({
 const WORK_OPTIONS = ['Excavation','Dressing','PCC','RCC','Dismantling','Shuttering','Brick Work','Plastering','Pole Fixing','Reinforcement Steel','Soling','Insert Plate Fixing','Windows Fixing','Doors Fixing','Ventilator Fixing','Channel Fixing','Backfilling','Earth Forming','Whitewash','Pocket Fixing'];
 const UNIT_OPTIONS = ['Nos','Kg','MT','CFT','Cum','Sqft','Sqm','Rft','Bags','Trips','Lumpsum'];
 
-function numStr(v: number | undefined | null): string {
-  if (v === undefined || v === null) return '';
-  if (v === 0) return '';
-  return String(v);
-}
-
 function NumInput({ value, onValue, width, min }: { value: number; onValue: (v: number) => void; width?: number; min?: number }) {
-  const [text, setText] = useState(numStr(value));
-  const [focused, setFocused] = useState(false);
-  const [prevValue, setPrevValue] = useState(value);
-  if (value !== prevValue) {
-    setPrevValue(value);
-    if (!focused) setText(numStr(value));
-  }
+  const [text, setText] = useState<string>(() => (value === 0 ? '' : String(value)));
+  const focusedRef = useRef(false);
+  const lastSent = useRef<number>(value);
+
+  // Sync displayed text from parent ONLY when not focused (e.g. load/reset/external change).
+  useEffect(() => {
+    if (focusedRef.current) return;
+    if (Object.is(lastSent.current, value)) return;
+    setText(value === 0 ? '' : String(value));
+    lastSent.current = value;
+  }, [value]);
+
   return (
     <input
       type="text"
       inputMode="decimal"
+      autoComplete="off"
+      enterKeyHint="done"
       value={text}
-      onFocus={() => setFocused(true)}
-      onBlur={() => { setFocused(false); const v = n(text); onValue(v); setText(numStr(v)); }}
+      onFocus={() => { focusedRef.current = true; }}
+      onBlur={() => {
+        focusedRef.current = false;
+        const raw = text.trim();
+        const v = raw === '' || raw === '.' ? 0 : parseFloat(raw);
+        const safe = Number.isFinite(v) ? v : 0;
+        lastSent.current = safe;
+        onValue(safe);
+        setText(safe === 0 ? '' : String(safe));
+      }}
       onChange={e => {
-        const raw = e.target.value.replace(',', '.');
-        if (raw !== '' && !/^d*.?d*$/.test(raw)) return;
-        setText(raw);
-        if (raw === '' || raw === '.') { onValue(0); return; }
+        const raw = e.target.value.replace(/,/g, '.');
+        // allow only digits with at most one decimal point (also allow in-progress "12.")
+        if (raw !== '' && !/^\d*\.?\d*$/.test(raw)) return;
+        setText(raw); // keep exactly what user typed
+        if (raw === '' || raw === '.') {
+          lastSent.current = 0;
+          onValue(0);
+          return;
+        }
+        if (raw.endsWith('.')) {
+          // show "12." but don't parse incomplete decimal yet
+          return;
+        }
         const v = parseFloat(raw);
-        if (isFinite(v) && (min === undefined || v >= min)) onValue(v);
+        if (Number.isFinite(v) && (min === undefined || v >= min)) {
+          lastSent.current = v;
+          onValue(v);
+        }
       }}
       style={{ width: width || 90, textAlign: 'right' }}
     />
