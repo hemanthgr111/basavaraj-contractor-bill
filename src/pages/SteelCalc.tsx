@@ -1,4 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from 'react';
+import { NumInput } from '../components/NumInput';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n/context';
 import type { SteelCalc, SteelEntry, ContractorProfile } from '../types';
@@ -42,6 +43,7 @@ export default function SteelCalcPage() {
   const [profile, setProfile] = useState<ContractorProfile | null>(null);
   const [saved, setSaved] = useState<SteelCalc[]>([]);
   const [msg, setMsg] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const loadSaved = async () => setSaved(await getAllSteel());
   useEffect(() => { getProfile().then(setProfile); loadSaved(); }, []);
@@ -82,12 +84,22 @@ export default function SteelCalcPage() {
   }, [calc]);
 
   const onSave = async () => {
-    const c = { ...calc, updatedAt: new Date().toISOString() };
-    await saveSteel(c);
-    setCalc(c);
-    setMsg(t('calcSaved'));
-    loadSaved();
-    setTimeout(() => setMsg(''), 2000);
+    if (saving) return;
+    if (!calc.projectName.trim() && !calc.customerName.trim() && calc.entries.length === 0) {
+      setMsg('Please enter project/customer details or add at least one steel entry before saving.');
+      setTimeout(() => setMsg(''), 2500); return;
+    }
+    setSaving(true);
+    try {
+      const c = { ...calc, updatedAt: new Date().toISOString() };
+      await saveSteel(c);
+      setCalc(c);
+      setMsg(t('calcSaved'));
+      loadSaved();
+      setTimeout(() => setMsg(''), 2000);
+    } catch {
+      setMsg('Could not save. Please try again.'); setTimeout(() => setMsg(''), 2500);
+    } finally { setSaving(false); }
   };
 
   const onLoad = (c: SteelCalc) => { setCalc(c); window.scrollTo({ top: 0, behavior: 'smooth' }); };
@@ -96,7 +108,7 @@ export default function SteelCalcPage() {
   const onNew = () => setCalc(newCalc());
 
   const onAddToBill = () => {
-    if (totals.wt <= 0) { alert('No steel weight to add'); return; }
+    if (totals.wt <= 0) { setMsg('No steel weight to add. Please add entries first.'); setTimeout(()=>setMsg(''),2500); return; }
     const payload = {
       description: 'Reinforcement Steel',
       unit: 'Kg',
@@ -136,7 +148,7 @@ export default function SteelCalcPage() {
           <div className="field"><label>{t('customerName')}</label><input value={calc.customerName} onChange={e => setCalc({ ...calc, customerName: e.target.value })} /></div>
           <div className="field"><label>{t('nameOfWork')} / {t('description')}</label><input value={calc.workDescription} onChange={e => setCalc({ ...calc, workDescription: e.target.value })} /></div>
           <div className="field"><label>{t('measurementDate')}</label><input type="date" value={calc.date} onChange={e => setCalc({ ...calc, date: e.target.value })} /></div>
-          <div className="field"><label>{t('steelRate')}</label><input type="number" min="0" step="any" value={calc.ratePerKg || ''} onChange={e => setCalc({ ...calc, ratePerKg: parseFloat(e.target.value) || 0 })} /></div>
+          <div className="field"><label>{t('steelRate')}</label><NumInput value={calc.ratePerKg} onValue={v => setCalc({ ...calc, ratePerKg: v })} /></div>
         </div>
       </div>
 
@@ -151,10 +163,10 @@ export default function SteelCalcPage() {
                 {ROD_DIAMETERS.map(d => <option key={d} value={d}>{d} mm</option>)}
                 <option value={0}>{t('custom')}</option>
               </select>
-              {draft.diameter === 0 && <input type="number" min="0" step="any" placeholder="mm" value={draft.customDiameter || ''} onChange={e => setD({ customDiameter: parseFloat(e.target.value) || 0 })} style={{ width: 100 }} />}
+              {draft.diameter === 0 && <NumInput placeholder="mm" value={draft.customDiameter || 0} onValue={v => setD({ customDiameter: v })} style={{ width: 100 }} />}
             </div>
           </div>
-          <div className="field"><label>{t('numRods')}</label><input type="number" min="1" step="1" value={draft.numRods || ''} onChange={e => setD({ numRods: parseInt(e.target.value) || 0 })} /></div>
+          <div className="field"><label>{t('numRods')}</label><NumInput value={draft.numRods} onValue={v => setD({ numRods: Math.max(0, Math.floor(v)) })} /></div>
           <div className="field">
             <label>{t('rodShape')}</label>
             <select value={draft.shape} onChange={e => setD({ shape: e.target.value as any })}>
@@ -178,7 +190,7 @@ export default function SteelCalcPage() {
             <div className="field">
               <label>{t('lengthEach')}</label>
               <div style={{ display: 'flex', gap: 8 }}>
-                <input type="number" min="0" step="any" value={draft.lengthValue || ''} onChange={e => setD({ lengthValue: parseFloat(e.target.value) || 0 })} style={{ flex: 1 }} />
+                <NumInput value={draft.lengthValue} onValue={v => setD({ lengthValue: v })} style={{ flex: 1 }} />
                 <select value={draft.lengthUnit} onChange={e => setD({ lengthUnit: e.target.value as any })} style={{ width: 130 }}>
                   {LENGTH_UNITS.map(u => <option key={u.value} value={u.value}>{lang === 'kn' ? u.labelKn : u.labelEn}</option>)}
                 </select>
@@ -192,12 +204,12 @@ export default function SteelCalcPage() {
         ) : (
           <>
             <div className="grid2">
-              <div className="field"><label>{t('straightLen')}</label><input type="number" min="0" step="any" value={draft.straightLength || ''} onChange={e => setD({ straightLength: parseFloat(e.target.value) || 0 })} /></div>
-              <div className="field"><label>{t('bendLen')} (per bend)</label><input type="number" min="0" step="any" value={draft.bendLength || ''} onChange={e => setD({ bendLength: parseFloat(e.target.value) || 0 })} /></div>
-              <div className="field"><label>{t('hookLen')}</label><input type="number" min="0" step="any" value={draft.hookLength || ''} onChange={e => setD({ hookLength: parseFloat(e.target.value) || 0 })} /></div>
-              <div className="field"><label>{t('lapLen')}</label><input type="number" min="0" step="any" value={draft.lapLength || ''} onChange={e => setD({ lapLength: parseFloat(e.target.value) || 0 })} /></div>
-              <div className="field"><label>{t('numBends')}</label><input type="number" min="0" step="1" value={draft.numBends || ''} onChange={e => setD({ numBends: parseInt(e.target.value) || 0 })} /></div>
-              <div className="field"><label>{t('addLen')}</label><input type="number" min="0" step="any" value={draft.additionalLength || ''} onChange={e => setD({ additionalLength: parseFloat(e.target.value) || 0 })} /></div>
+              <div className="field"><label>{t('straightLen')}</label><NumInput value={draft.straightLength} onValue={v => setD({ straightLength: v })} /></div>
+              <div className="field"><label>{t('bendLen')} (per bend)</label><NumInput value={draft.bendLength} onValue={v => setD({ bendLength: v })} /></div>
+              <div className="field"><label>{t('hookLen')}</label><NumInput value={draft.hookLength} onValue={v => setD({ hookLength: v })} /></div>
+              <div className="field"><label>{t('lapLen')}</label><NumInput value={draft.lapLength} onValue={v => setD({ lapLength: v })} /></div>
+              <div className="field"><label>{t('numBends')}</label><NumInput value={draft.numBends} onValue={v => setD({ numBends: Math.max(0, Math.floor(v)) })} /></div>
+              <div className="field"><label>{t('addLen')}</label><NumInput value={draft.additionalLength} onValue={v => setD({ additionalLength: v })} /></div>
               <div className="field">
                 <label>{t('unit')}</label>
                 <select value={draft.shapeUnit} onChange={e => setD({ shapeUnit: e.target.value as any })}>
@@ -207,7 +219,7 @@ export default function SteelCalcPage() {
               <div className="field">
                 <label>{t('finalCutLen')}</label>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input type="number" min="0" step="any" value={draft.cuttingLengthM || ''} onChange={e => setD({ cuttingLengthM: parseFloat(e.target.value) || 0 })} style={{ flex: 1 }} />
+                  <NumInput value={draft.cuttingLengthM} onValue={v => setD({ cuttingLengthM: v })} style={{ flex: 1 }} />
                   <button className="btn btn-ghost btn-sm" onClick={applyShapeCalc} type="button">{t('compute')}</button>
                 </div>
                 <div className="muted" style={{ marginTop: 4 }}>{t('auto')}: {draftCutting.toFixed(3)} m</div>
@@ -217,7 +229,7 @@ export default function SteelCalcPage() {
         )}
 
         <div className="grid2" style={{ marginTop: 4 }}>
-          <div className="field"><label>{t('actualWeight')}</label><input type="number" min="0" step="any" value={draft.manualWeight ?? ''} onChange={e => setD({ manualWeight: e.target.value === '' ? undefined : parseFloat(e.target.value) })} placeholder={t('theoretical') + ': ' + draftTheo.toFixed(2)} /></div>
+          <div className="field"><label>{t('actualWeight')}</label><NumInput value={draft.manualWeight ?? 0} onValue={v => setD({ manualWeight: v === 0 ? undefined : v })} placeholder={t('theoretical') + ': ' + draftTheo.toFixed(2)} /></div>
         </div>
 
         <div style={{ background: '#fef3c7', borderRadius: 10, padding: 12, marginTop: 4, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
@@ -285,7 +297,7 @@ export default function SteelCalcPage() {
       {msg && <div style={{ background: '#dcfce7', color: '#166534', padding: '10px 14px', borderRadius: 8, marginBottom: 12, fontWeight: 600 }}>{msg}</div>}
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 20 }}>
-        <button className="btn btn-primary" onClick={onSave}>{t('save')}</button>
+        <button className="btn btn-primary" onClick={onSave} disabled={saving}>{t('save')}</button>
         <button className="btn btn-secondary" onClick={onPreview}>{t('previewPdf')}</button>
         <button className="btn btn-secondary" onClick={onDownload}>{t('downloadPdf')}</button>
         <button className="btn btn-ghost" onClick={onAddToBill} style={{ borderColor: '#92400e', color: '#92400e' }}>➕ {t('addToBill')}</button>

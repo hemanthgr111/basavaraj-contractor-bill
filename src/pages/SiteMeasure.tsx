@@ -1,8 +1,9 @@
-﻿import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n/context';
 import type { SiteMeasurement, ContractorProfile, MaterialRow } from '../types';
 import { uid, todayISO } from '../lib/defaults';
+import { NumInput } from '../components/NumInput';
 import { round2, round3 } from '../lib/calc';
 import { getAllSite, saveSite, deleteSite, getProfile } from '../lib/db';
 import { pdf } from '@react-pdf/renderer';
@@ -33,62 +34,7 @@ const newMeasurement = (): SiteMeasurement => ({
 
 
 const WORK_OPTIONS = ['Excavation','Dressing','PCC','RCC','Dismantling','Shuttering','Brick Work','Plastering','Pole Fixing','Reinforcement Steel','Soling','Insert Plate Fixing','Windows Fixing','Doors Fixing','Ventilator Fixing','Channel Fixing','Backfilling','Earth Forming','Whitewash','Pocket Fixing'];
-const UNIT_OPTIONS = ['Nos','Kg','MT','CFT','Cum','Sqft','Sqm','Rft','Bags','Trips','Lumpsum'];
-
-function NumInput({ value, onValue, width, min }: { value: number; onValue: (v: number) => void; width?: number; min?: number }) {
-  const [text, setText] = useState<string>(() => (value === 0 ? '' : String(value)));
-  const focusedRef = useRef(false);
-  const lastSent = useRef<number>(value);
-
-  // Sync displayed text from parent ONLY when not focused (e.g. load/reset/external change).
-  useEffect(() => {
-    if (focusedRef.current) return;
-    if (Object.is(lastSent.current, value)) return;
-    setText(value === 0 ? '' : String(value));
-    lastSent.current = value;
-  }, [value]);
-
-  return (
-    <input
-      type="text"
-      inputMode="decimal"
-      autoComplete="off"
-      enterKeyHint="done"
-      value={text}
-      onFocus={() => { focusedRef.current = true; }}
-      onBlur={() => {
-        focusedRef.current = false;
-        const raw = text.trim();
-        const v = raw === '' || raw === '.' ? 0 : parseFloat(raw);
-        const safe = Number.isFinite(v) ? v : 0;
-        lastSent.current = safe;
-        onValue(safe);
-        setText(safe === 0 ? '' : String(safe));
-      }}
-      onChange={e => {
-        const raw = e.target.value.replace(/,/g, '.');
-        // allow only digits with at most one decimal point (also allow in-progress "12.")
-        if (raw !== '' && !/^\d*\.?\d*$/.test(raw)) return;
-        setText(raw); // keep exactly what user typed
-        if (raw === '' || raw === '.') {
-          lastSent.current = 0;
-          onValue(0);
-          return;
-        }
-        if (raw.endsWith('.')) {
-          // show "12." but don't parse incomplete decimal yet
-          return;
-        }
-        const v = parseFloat(raw);
-        if (Number.isFinite(v) && (min === undefined || v >= min)) {
-          lastSent.current = v;
-          onValue(v);
-        }
-      }}
-      style={{ width: width || 90, textAlign: 'right' }}
-    />
-  );
-}
+const UNIT_OPTIONS = ['Nos','Kg','MT','CFT','Cum','Sqft','Sqm','m\u00B2','m\u00B3','Rft','Bags','Trips','Lumpsum'];
 
 function DescSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const isPreset = WORK_OPTIONS.includes(value);
@@ -141,6 +87,7 @@ export default function SiteMeasurePage() {
   const [profile, setProfile] = useState<ContractorProfile | null>(null);
   const [saved, setSaved] = useState<SiteMeasurement[]>([]);
   const [msg, setMsg] = useState('');
+  const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<'measure' | 'material' | 'report'>('measure');
 
   const loadSaved = async () => setSaved(await getAllSite());
@@ -168,7 +115,7 @@ export default function SiteMeasurePage() {
 
   // --- generic list helpers ---
   function upd<T extends { id: string }>(list: T[], id: string, patch: Partial<T>): T[] { return list.map(x => x.id === id ? { ...x, ...patch } : x); }
-  function del<T extends { id: string }>(list: T[], id: string): T[] { const r = list.filter(x => x.id !== id); return r.length ? r : list; }
+  function del<T extends { id: string }>(list: T[], id: string): T[] { if (!confirm(t('confirmDelete'))) return list; const r = list.filter(x => x.id !== id); return r.length ? r : list; }
 
   const addReport = (description: string, unit: string, quantity: number) => {
     if (!(quantity > 0)) { alert('Quantity is 0'); return; }
@@ -178,9 +125,17 @@ export default function SiteMeasurePage() {
   };
 
   const onSave = async () => {
-    const doc = { ...m, updatedAt: new Date().toISOString() };
-    await saveSite(doc); setM(doc); loadSaved();
-    setMsg(t('measurementSaved')); setTimeout(() => setMsg(''), 2000);
+    if (saving) return;
+    if (!m.projectName.trim() && !m.customerName.trim() && m.dressing.length===0 && m.pcc.length===0 && m.rcc.length===0 && m.shuttering.length===0 && m.steelWork.length===0 && m.pocket.length===0 && m.reportItems.length===0) {
+      setMsg('Please enter details before saving.'); setTimeout(() => setMsg(''), 2500); return;
+    }
+    setSaving(true);
+    try {
+      const doc = { ...m, updatedAt: new Date().toISOString() };
+      await saveSite(doc); setM(doc); loadSaved();
+      setMsg(t('measurementSaved')); setTimeout(() => setMsg(''), 2000);
+    } catch { setMsg('Could not save. Please try again.'); setTimeout(()=>setMsg(''),2500); }
+    finally { setSaving(false); }
   };
   const onLoad = (s: SiteMeasurement) => { setM({ ...newMeasurement(), ...s, materials: s.materials?.length ? s.materials : defaultMaterials() }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const onDeleteSaved = async (id: string) => { if (!confirm(t('confirmDelete'))) return; await deleteSite(id); loadSaved(); };
@@ -444,7 +399,7 @@ export default function SiteMeasurePage() {
       {msg && <div style={{ background: '#dcfce7', color: '#166534', padding: '10px 14px', borderRadius: 8, marginBottom: 12, fontWeight: 600 }}>{msg}</div>}
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 20 }}>
-        <button className="btn btn-primary" onClick={onSave}>{t('save')}</button>
+        <button className="btn btn-primary" onClick={onSave} disabled={saving}>{t('save')}</button>
         <button className="btn btn-secondary" onClick={onPreview}>{t('previewPdf')}</button>
         <button className="btn btn-secondary" onClick={onDownload}>{t('downloadPdf')}</button>
       </div>

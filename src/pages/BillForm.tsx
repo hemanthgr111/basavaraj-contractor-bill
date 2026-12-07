@@ -1,4 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from 'react';
+import { NumInput } from '../components/NumInput';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useI18n } from '../i18n/context';
 import type { Bill, WorkItem, ContractorProfile } from '../types';
@@ -103,50 +104,59 @@ export default function BillForm() {
   };
   const addItem = () => set({ items: [...bill.items, emptyItem()] });
   const delItem = (idx: number) => {
+    if (!confirm(t('confirmDelete'))) return;
     const items = bill.items.filter((_, i) => i !== idx);
     set({ items: items.length ? items : [emptyItem()] });
   };
 
-  const onSave = async () => {
+  const onSave = async (): Promise<Bill | null> => {
+    if (saving) return bill;
+    if (!bill.customerName.trim() && !bill.nameOfWork.trim() && bill.items.every(it => !it.description.trim() && !it.quantity && !it.rate)) {
+      setMsg('Please enter bill details before saving.'); setTimeout(() => setMsg(''), 2500); return null;
+    }
     setSaving(true);
-    const b = { ...bill, updatedAt: new Date().toISOString() };
-    await saveBill(b);
-    setBill(b);
-    setSaving(false);
-    setMsg(t('billSaved'));
-    setTimeout(() => setMsg(''), 2000);
-    if (!id) nav(`/bill/${b.id}`, { replace: true });
+    try {
+      const b = { ...bill, updatedAt: new Date().toISOString() };
+      await saveBill(b);
+      setBill(b);
+      setMsg(t('billSaved'));
+      setTimeout(() => setMsg(''), 2000);
+      if (!id) nav(`/bill/${b.id}`, { replace: true });
+      return b;
+    } catch {
+      setMsg('Could not save bill. Please try again.'); setTimeout(() => setMsg(''), 2500); return null;
+    } finally { setSaving(false); }
   };
 
-  const makePdf = async () => {
-    const blob = await pdf(<BillPdfDoc bill={bill} profile={profile} totals={totals} />).toBlob();
+  const makePdf = async (b: Bill) => {
+    const blob = await pdf(<BillPdfDoc bill={b} profile={profile} totals={totals} />).toBlob();
     return blob;
   };
 
   const onDownload = async () => {
-    await onSave();
-    const blob = await makePdf();
+    const b = await onSave(); if (!b) return;
+    const blob = await makePdf(b);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `Bill-${bill.billNumber || 'draft'}.pdf`; a.click();
+    a.href = url; a.download = `Bill-${b.billNumber || 'draft'}.pdf`; a.click();
     URL.revokeObjectURL(url);
   };
   const onPreview = async () => {
-    await onSave();
-    const blob = await makePdf();
+    const b = await onSave(); if (!b) return;
+    const blob = await makePdf(b);
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
   };
   const onShare = async () => {
-    await onSave();
-    const blob = await makePdf();
-    const file = new File([blob], `Bill-${bill.billNumber || 'draft'}.pdf`, { type: 'application/pdf' });
+    const b = await onSave(); if (!b) return;
+    const blob = await makePdf(b);
+    const file = new File([blob], `Bill-${b.billNumber || 'draft'}.pdf`, { type: 'application/pdf' });
     if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ title: `Bill ${bill.billNumber}`, files: [file] });
+      await navigator.share({ title: `Bill ${b.billNumber}`, files: [file] });
     } else {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = file.name; a.click();
-      window.open(`https://wa.me/?text=${encodeURIComponent(`Bill ${bill.billNumber} - ${profile.businessName}`)}`, '_blank');
+      window.open(`https://wa.me/?text=${encodeURIComponent(`Bill ${b.billNumber} - ${profile.businessName}`)}`, '_blank');
     }
   };
 
@@ -199,8 +209,8 @@ export default function BillForm() {
                       {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
                     </select>
                   </td>
-                  <td><input className="num" type="number" min="0" step="any" value={it.quantity || ''} onChange={e => setItem(idx, { quantity: parseFloat(e.target.value) || 0 })} /></td>
-                  <td><input className="num" type="number" min="0" step="any" value={it.rate || ''} onChange={e => setItem(idx, { rate: parseFloat(e.target.value) || 0 })} /></td>
+                  <td><NumInput className="num" value={it.quantity} onValue={v => setItem(idx, { quantity: v })} /></td>
+                  <td><NumInput className="num" value={it.rate} onValue={v => setItem(idx, { rate: v })} /></td>
                   <td className="num" style={{ fontWeight: 600 }}>{calcAmount(it.quantity, it.rate).toFixed(2)}</td>
                   <td><button className="btn btn-ghost btn-sm" onClick={() => delItem(idx)} style={{ padding: '6px 10px', color: '#dc2626' }}>✕</button></td>
                 </tr>
@@ -228,10 +238,10 @@ export default function BillForm() {
             </div>
             <div className="grid2">
               {bill.gstType === 'intra' ? (<>
-                <div className="field"><label>{t('cgst')} %</label><input type="number" min="0" step="any" value={bill.cgstRate} onChange={e => set({ cgstRate: parseFloat(e.target.value) || 0 })} /></div>
-                <div className="field"><label>{t('sgst')} %</label><input type="number" min="0" step="any" value={bill.sgstRate} onChange={e => set({ sgstRate: parseFloat(e.target.value) || 0 })} /></div>
+                <div className="field"><label>{t('cgst')} %</label><NumInput value={bill.cgstRate} onValue={v => set({ cgstRate: v })} /></div>
+                <div className="field"><label>{t('sgst')} %</label><NumInput value={bill.sgstRate} onValue={v => set({ sgstRate: v })} /></div>
               </>) : (
-                <div className="field"><label>{t('igst')} %</label><input type="number" min="0" step="any" value={bill.igstRate} onChange={e => set({ igstRate: parseFloat(e.target.value) || 0 })} /></div>
+                <div className="field"><label>{t('igst')} %</label><NumInput value={bill.igstRate} onValue={v => set({ igstRate: v })} /></div>
               )}
             </div>
           </div>
@@ -247,7 +257,7 @@ export default function BillForm() {
           )}
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', alignItems: 'center', gap: 8 }}>
             <span>{t('roundOff')}</span>
-            <input type="number" step="0.01" value={bill.roundOff} onChange={e => set({ roundOff: parseFloat(e.target.value) || 0 })} style={{ width: 120, textAlign: 'right' }} />
+            <NumInput value={bill.roundOff} onValue={v => set({ roundOff: v })} allowNegative style={{ width: 120, textAlign: 'right' }} />
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderTop: '2px solid #78350f', marginTop: 6, fontSize: 18 }}>
             <span style={{ fontWeight: 800, color: '#78350f' }}>{t('totalAmount')}</span>
@@ -268,3 +278,4 @@ export default function BillForm() {
     </div>
   );
 }
+
